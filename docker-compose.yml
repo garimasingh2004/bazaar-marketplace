@@ -1,0 +1,183 @@
+version: '3.8'
+
+services:
+  # ─── Databases ───────────────────────────────────────────────
+  mongodb:
+    image: mongo:7.0
+    container_name: marketplace-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: marketplace_secret
+      MONGO_INITDB_DATABASE: marketplace
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+      - ./backend/config/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js
+
+  redis:
+    image: redis:7-alpine
+    container_name: marketplace-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  # ─── Microservices ────────────────────────────────────────────
+  auth-service:
+    build:
+      context: ./backend
+      dockerfile: services/auth/Dockerfile
+    container_name: auth-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_auth?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_REFRESH_SECRET=${JWT_REFRESH_SECRET}
+    ports:
+      - "3001:3001"
+    depends_on:
+      - mongodb
+      - redis
+
+  vendor-service:
+    build:
+      context: ./backend
+      dockerfile: services/vendor/Dockerfile
+    container_name: vendor-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3002
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_vendors?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+    ports:
+      - "3002:3002"
+    depends_on:
+      - mongodb
+      - redis
+
+  product-service:
+    build:
+      context: ./backend
+      dockerfile: services/product/Dockerfile
+    container_name: product-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3003
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_products?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+    ports:
+      - "3003:3003"
+    depends_on:
+      - mongodb
+      - redis
+
+  order-service:
+    build:
+      context: ./backend
+      dockerfile: services/order/Dockerfile
+    container_name: order-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3004
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_orders?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+    ports:
+      - "3004:3004"
+    depends_on:
+      - mongodb
+      - redis
+
+  payment-service:
+    build:
+      context: ./backend
+      dockerfile: services/payment/Dockerfile
+    container_name: payment-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3005
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_payments?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+    ports:
+      - "3005:3005"
+    depends_on:
+      - mongodb
+      - redis
+
+  notification-service:
+    build:
+      context: ./backend
+      dockerfile: services/notification/Dockerfile
+    container_name: notification-service
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3006
+      - MONGODB_URI=mongodb://admin:marketplace_secret@mongodb:27017/marketplace_notifications?authSource=admin
+      - REDIS_URL=redis://redis:6379
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+    ports:
+      - "3006:3006"
+    depends_on:
+      - mongodb
+      - redis
+
+  # ─── API Gateway ─────────────────────────────────────────────
+  api-gateway:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - VENDOR_SERVICE_URL=http://vendor-service:3002
+      - PRODUCT_SERVICE_URL=http://product-service:3003
+      - ORDER_SERVICE_URL=http://order-service:3004
+      - PAYMENT_SERVICE_URL=http://payment-service:3005
+      - NOTIFICATION_SERVICE_URL=http://notification-service:3006
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET}
+    ports:
+      - "5000:5000"
+    depends_on:
+      - auth-service
+      - vendor-service
+      - product-service
+      - order-service
+      - payment-service
+      - notification-service
+
+  # ─── Frontend ─────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: marketplace-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+
+volumes:
+  mongo_data:
+  redis_data:
